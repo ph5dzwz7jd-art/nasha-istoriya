@@ -108,7 +108,7 @@
 </div>
 <button class="pxbtn hidden" id="mainBtn"></button>
 <div id="joy" class="hidden"><div id="knob"></div></div>
-<div id="joyHint" class="hidden">Двигай джойстик —<br>идите по тропинке ♥</div>
+<div id="joyHint" class="hidden">Гуляйте где хотите ♥<br>ищите таблички месяцев</div>
 
 <div id="title" class="overlay">
   <canvas class="pxheart" id="titleHeart" width="11" height="10"></canvas>
@@ -198,9 +198,10 @@ let pathLen = [];      // cumulative
 let stopDist = [];     // distance along path for each stop (+ final)
 let deco = [];
 let worldCanvas = null;
-let couple = { d: 0, walking: false, frame: 0, dir: 1 };
+let couple = { x: -1, y: 26, walking: false, frame: 0, flip: false };
+let solids = [];
 let joy = { x: 0, y: 0 }, keys = {};
-let stage = -1;        // index of last reached stop; stops.length = final
+let visited = new Set(); // months already opened
 let snow = [];
 let camY = 0;
 let hearts = [];
@@ -216,7 +217,7 @@ function groupStops() {
 }
 
 function layout() {
-  const prevFrac = pathLen.length > 1 ? couple.d / pathLen[pathLen.length-1] : 0;
+  const prevW = W;
   const vw = innerWidth, vh = innerHeight;
   W = vw < vh ? 176 : Math.max(176, Math.min(320, Math.round(vw / 4.2)));
   H = Math.round(W * vh / vw);
@@ -269,7 +270,14 @@ function layout() {
   deco.sort((a,b)=>a.y-b.y);
   prerender();
   snow = Array.from({length: Math.round(W*H/260)}, () => ({ x: Math.random()*W, y: Math.random()*H, v: .15+Math.random()*.35, p: Math.random()*6 }));
-  couple.d = Math.min(stopDist[Math.min(stage + 1, stops.length)], prevFrac * pathLen[pathLen.length-1]);
+  couple.x = couple.x < 0 ? W / 2 : couple.x * W / prevW;
+  couple.y = Math.min(couple.y, WORLD_H - 12);
+  solids = [];
+  deco.forEach(d => {
+    if (d.t === "snowman") solids.push({ x: d.x, y: d.y - 3, w: 5, h: 4 });
+    else if (d.t === "lamp" || d.t === "sign") solids.push({ x: d.x, y: d.y - 1, w: 2, h: 2 });
+    else if (d.t === "house") solids.push({ x: d.x, y: d.y - 8, w: 21, h: 9 });
+  });
 }
 
 /* sprites */
@@ -405,7 +413,7 @@ function frame(now) {
   const dt = Math.min(50, now - last); last = now;
   // walk
   move(dt);
-  const p = posAt(couple.d);
+  const p = { x: couple.x, y: couple.y };
   const camTarget = Math.max(0, Math.min(WORLD_H - H, p.y - H * 0.42));
   camY += (camTarget - camY) * Math.min(1, dt / 180);
   const cy = Math.round(camY);
@@ -417,13 +425,12 @@ function frame(now) {
   ctx.globalCompositeOperation = "source-over";
   // stop markers
   stops.forEach((s,i) => {
-    if (i <= stage) pixHeart(ctx, Math.round(s.x)-2, Math.round(s.y)-12 + Math.round(Math.sin(now/400+i)), "#e23b5a");
-    else if (i === stage + 1) { const a = .4 + .4*Math.sin(now/250); ctx.fillStyle = `rgba(255,210,63,${a})`; ctx.fillRect(Math.round(s.x)-8, Math.round(s.y)-4, 16, 8); }
+    if (visited.has(i)) pixHeart(ctx, Math.round(s.x)-2, Math.round(s.y)-12 + Math.round(Math.sin(now/400+i)), "#e23b5a");
+    else { const a = .4 + .4*Math.sin(now/250 + i); ctx.fillStyle = `rgba(255,210,63,${a})`; ctx.fillRect(Math.round(s.x)-8, Math.round(s.y)-4, 16, 8); }
   });
   drawGift(ctx, stops.final.x, stops.final.y + 18, now);
   // couple
-  const q = posAt(couple.d + 2 * couple.dir);
-  const flip = q.x < p.x - .05;
+  const flip = couple.flip;
   const step = couple.walking ? (Math.floor(couple.frame / 160) % 2) : 0;
   const bob = couple.walking && step ? -1 : 0;
   const bx = Math.round(p.x) - (flip ? -1 : 11), gx = Math.round(p.x) - (flip ? 11 : -1), yy = Math.round(p.y) - 14;
@@ -433,6 +440,13 @@ function frame(now) {
   // names
   ctx.font = '5px "Press Start 2P", monospace'; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
   const tag = (t, x, y) => { const w = Math.ceil(ctx.measureText(t).width) + 4; ctx.fillStyle = "rgba(42,34,51,.75)"; ctx.fillRect(Math.round(x - w/2), y-6, w, 8); ctx.fillStyle = "#fff"; ctx.fillText(t, x, y); };
+  // things standing in front of the couple are drawn again over them
+  deco.forEach(d => {
+    if (d.y <= p.y || d.y - p.y > 30 || Math.abs(d.x - p.x) > 34) return;
+    if (d.t === "tree") drawTree(ctx, d.x, d.y, d.s); else if (d.t === "snowman") drawSnowman(ctx, d.x, d.y);
+    else if (d.t === "bush") drawBush(ctx, d.x, d.y); else if (d.t === "lamp") drawLamp(ctx, d.x, d.y);
+    else if (d.t === "sign") drawSign(ctx, d.x, d.y, d.label); else if (d.t === "house") { drawHouse(ctx, d.x, d.y); drawGift(ctx, stops.final.x, stops.final.y + 18, now); }
+  });
   if (!couple.walking) { tag(DATA.him, bx + 5, yy - 4); tag(DATA.her, gx + 5, yy - 14); }
   // floating hearts when idle
   if (!couple.walking && Math.random() < dt / 700) hearts.push({ x: p.x + (Math.random()*6-3), y: p.y - 18, t: 0 });
@@ -440,6 +454,16 @@ function frame(now) {
   hearts.forEach(h => { ctx.globalAlpha = 1 - h.t/1800; pixHeart(ctx, Math.round(h.x + Math.sin(h.t/200)*2), Math.round(h.y - h.t/60), "#ff5d7a"); });
   ctx.globalAlpha = 1;
   ctx.restore();
+  const goal = goalPoint();
+  if (goal) {
+    const gy = goal.y - cy;
+    if (gy < 4 || gy > H - 4) {
+      const down = gy > H - 4, ax = Math.round(Math.max(10, Math.min(W - 10, goal.x))), ay = down ? H - 8 : 8;
+      const bobA = Math.round(Math.sin(now / 180) * 2) * (down ? 1 : -1);
+      ctx.fillStyle = "#2a2233"; for (let k = 0; k < 6; k++) ctx.fillRect(ax - 6 + k, ay + (down ? -k : k) + bobA, 13 - 2 * k, 1);
+      ctx.fillStyle = "#ffd23f"; for (let k = 1; k < 5; k++) ctx.fillRect(ax - 5 + k, ay + (down ? -k : k) + bobA, 11 - 2 * k, 1);
+    }
+  }
   // snow
   ctx.fillStyle = "#fff";
   snow.forEach(f => { f.y += f.v * dt / 16; f.p += dt/900; if (f.y > H) { f.y = -2; f.x = Math.random()*W; } const x = (f.x + Math.sin(f.p)*3 + W) % W; ctx.fillRect(Math.round(x), Math.round(f.y), 1, 1); });
@@ -450,7 +474,7 @@ function frame(now) {
 
 /* ---------------- flow ---------------- */
 const mainBtn = $("#mainBtn");
-let finalSeen = false, hintOn = true;
+let hintOn = true;
 const anyOpen = () => [...document.querySelectorAll(".overlay")].some(o => !o.classList.contains("hidden"));
 function inputVec() {
   let x = joy.x, y = joy.y;
@@ -463,31 +487,57 @@ function move(dt) {
   couple.walking = false;
   if (anyOpen() || !stops.length) return;
   const v = inputVec(); if (v.m < .18) return;
-  const a = posAt(couple.d - 1.5), b = posAt(couple.d + 1.5);
-  const tl = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-  let along = (v.x * (b.x - a.x) + v.y * (b.y - a.y)) / tl;   // -1..1
-  if (Math.abs(along) < .2) along = Math.sign(v.y || along) * .2; // nudge so you never get stuck on a bend
-  const limit = stopDist[Math.min(stage + 1, stops.length)];
-  const nd = Math.max(0, Math.min(limit, couple.d + along * 0.06 * dt));
-  if (Math.abs(nd - couple.d) < 1e-4) return;
-  couple.dir = nd > couple.d ? 1 : -1;
-  couple.d = nd; couple.walking = true; couple.frame += dt;
+  const sp = 0.055 * dt * Math.min(1, v.m * 1.25);
+  const nx = couple.x + v.x * sp, ny = couple.y + v.y * sp;
+  let moved = false;
+  if (!blocked(nx, couple.y)) { couple.x = nx; moved = true; }
+  if (!blocked(couple.x, ny)) { couple.y = ny; moved = true; }
+  if (!moved) return;
+  if (Math.abs(v.x) > .15) couple.flip = v.x < 0;
+  couple.walking = true; couple.frame += dt;
   if (hintOn) { hintOn = false; $("#joyHint").classList.add("hidden"); }
-  if (couple.d >= limit - 1e-3 && stage < stops.length) arrived();
+  checkTriggers();
+}
+function blocked(x, y) {
+  if (x < 12 || x > W - 12 || y < 16 || y > WORLD_H - 6) return true;
+  for (const o of solids) if (Math.abs(o.x - x) < o.w + 8 && Math.abs(o.y - y) < o.h + 2) return true;
+  return false;
+}
+const giftPos = () => ({ x: stops.final.x, y: stops.final.y + 18 });
+let armed = new Set(), giftArmed = true;
+function checkTriggers() {
+  stops.forEach((s, i) => {
+    const d = Math.hypot(s.x - couple.x, s.y - couple.y);
+    if (d > 16) armed.add(i);
+    if (d < 9 && armed.has(i)) { armed.delete(i); arrived(i); }
+  });
+  const g = giftPos(), dg = Math.hypot(g.x - couple.x, g.y - couple.y);
+  if (dg > 22) giftArmed = true;
+  if (dg < 14 && giftArmed) {
+    giftArmed = false;
+    const left = stops.length - visited.size;
+    if (left > 0) toast(`Сначала найди все месяцы: осталось ${left} ♥`);
+    else { stopInput(); blip(880); setTimeout(openFinal, 300); }
+  }
+}
+function goalPoint() {
+  for (let i = 0; i < stops.length; i++) if (!visited.has(i)) return stops[i];
+  return stops.length ? giftPos() : null;
 }
 function nearStop() {
-  for (let i = 0; i <= Math.min(stage, stops.length - 1); i++) if (Math.abs(stopDist[i] - couple.d) < 7) return i;
+  for (let i = 0; i < stops.length; i++) if (visited.has(i) && Math.hypot(stops[i].x - couple.x, stops[i].y - couple.y) < 14) return i;
   return -1;
 }
+const nearGift = () => { const g = giftPos(); return Math.hypot(g.x - couple.x, g.y - couple.y) < 20; };
 let lastAct = "";
 function updateUI() {
   $("#hudNames").textContent = `${DATA.him} ♥ ${DATA.her}`;
   const n = stops.length;
-  $("#hudProg").textContent = stage >= n ? "Финал ✦" : `Месяцы: ${Math.max(0, stage + 1)}/${n}`;
+  $("#hudProg").textContent = n && visited.size >= n ? "Иди к подарку 🎁" : `Месяцы: ${visited.size}/${n}`;
   if (!n) { mainBtn.textContent = "✎ Добавь фото"; mainBtn.classList.remove("hidden"); return; }
   let t = "";
   if (!couple.walking) {
-    if (stage >= n && couple.d >= stopDist[n] - 8) t = "🎁 Подарок";
+    if (nearGift()) t = "🎁 Подарок";
     else { const i = nearStop(); if (i >= 0) t = "📅 " + MONTHS[stops[i].month]; }
   }
   if (t !== lastAct) { lastAct = t; mainBtn.textContent = t; mainBtn.classList.toggle("hidden", !t); }
@@ -496,16 +546,14 @@ setInterval(() => { if (!$("#title").classList.contains("hidden")) return; updat
 mainBtn.onclick = () => {
   blip(660);
   if (!stops.length) return openEditor();
-  if (stage >= stops.length && couple.d >= stopDist[stops.length] - 8) return openFinal();
+  if (nearGift()) { const left = stops.length - visited.size; return left ? toast(`Сначала найди все месяцы: осталось ${left} ♥`) : openFinal(); }
   const i = nearStop(); if (i >= 0) openCalendar(i);
 };
-function arrived() {
-  stage = stage + 1;
-  joy.x = joy.y = 0; keys = {}; knobAt(0, 0);
-  updateUI();
+function stopInput() { joy.x = joy.y = 0; keys = {}; knobAt(0, 0); }
+function arrived(i) {
+  visited.add(i); stopInput(); updateUI();
   blip(880); setTimeout(()=>blip(1175), 90);
-  if (stage < stops.length) setTimeout(() => openCalendar(stage), 250);
-  else if (!finalSeen) { finalSeen = true; setTimeout(openFinal, 400); }
+  setTimeout(() => openCalendar(i), 200);
 }
 /* joystick */
 const joyEl = $("#joy"), knob = $("#knob");
@@ -532,8 +580,8 @@ addEventListener("blur", () => { keys = {}; });
 cv.addEventListener("click", e => {
   const r = cv.getBoundingClientRect();
   const x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H + camY;
-  stops.forEach((s,i) => { if (i <= stage && Math.hypot(s.x - x, s.y - 8 - y) < 16) openCalendar(i); });
-  const f = stops.final; if (stage >= stops.length && Math.hypot(f.x - x, f.y + 12 - y) < 18) openFinal();
+  stops.forEach((s,i) => { if (visited.has(i) && Math.hypot(s.x - x, s.y - 8 - y) < 16) openCalendar(i); });
+  const f = stops.final; if (visited.size >= stops.length && Math.hypot(f.x - x, f.y + 12 - y) < 18) openFinal();
 });
 
 function fmtDate(iso) {
@@ -604,7 +652,9 @@ function openFinal() {
   [...txt].forEach((ch, i) => setTimeout(() => { $("#finalText").textContent += ch; }, start + i * 55));
   setTimeout(() => $("#finalBtns").style.opacity = 1, start + txt.length * 55 + 400);
 }
-$("#againBtn").onclick = () => { $("#final").classList.add("hidden"); stage = -1; couple.d = 0; camY = 0; finalSeen = false; updateUI(); };
+$("#againBtn").onclick = () => { $("#final").classList.add("hidden"); resetWalk(); updateUI(); };
+window.__game = { get couple() { return couple; }, get stops() { return stops; }, get visited() { return visited; }, get W() { return W; }, get camY() { return camY; } };
+function resetWalk() { visited = new Set(); armed = new Set(); giftArmed = true; couple.x = W / 2; couple.y = 26; couple.flip = false; camY = 0; }
 $("#allBtn").onclick = () => openPhoto(DATA.memories.filter(m => m.img).sort((a,b)=>a.date.localeCompare(b.date)), 0);
 
 /* ---------------- sound ---------------- */
@@ -716,7 +766,7 @@ function exportGame() {
 }
 $("#editBtn").onclick = openEditor;
 
-function restart() { stage = -1; couple.d = 0; couple.walking = false; camY = 0; finalSeen = false; hintOn = true; $("#joy").classList.add("hidden"); $("#joyHint").classList.add("hidden"); layout(); updateUI(); showTitle(); }
+function restart() { couple.walking = false; hintOn = true; couple.x = -1; couple.y = 26; $("#joy").classList.add("hidden"); $("#joyHint").classList.add("hidden"); layout(); resetWalk(); updateUI(); showTitle(); }
 
 /* ---------------- boot ---------------- */
 (async () => {
